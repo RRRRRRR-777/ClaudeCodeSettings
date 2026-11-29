@@ -1,0 +1,36 @@
+#!/bin/sh
+# main へ push する版の rules/*.md を、~/.claude/rules/ の写しへ書く
+# 作業ツリーではなく push するコミットから読むため、未コミットの変更は写しに入らない
+# 写しの更新に失敗しても、push は止めない
+
+dest_dir="${CLAUDE_RULES_DIR:-$HOME/.claude/rules}"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] || continue
+  # main を消す push は、local_sha がすべて 0 になる
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  if ! mkdir -p "$dest_dir" 2>/dev/null; then
+    echo "pre-push: $dest_dir を作れず、写しを更新しなかった" >&2
+    exit 0
+  fi
+
+  git ls-tree --name-only "$local_sha" rules/ | while read -r path; do
+    case "$path" in
+      *.md) ;;
+      *) continue ;;
+    esac
+    name=$(basename "$path")
+    tmp="$dest_dir/.$name.tmp"
+    if git show "$local_sha:$path" > "$tmp" 2>/dev/null && mv "$tmp" "$dest_dir/$name"; then
+      echo "pre-push: $path を $dest_dir/$name へ写した" >&2
+    else
+      echo "pre-push: $path の写しに失敗した" >&2
+    fi
+  done
+done
+
+exit 0
