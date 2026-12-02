@@ -17,7 +17,7 @@ description: 指定worktreeへローカルdev環境を切替する。現在起�
 
 1. 引数で worktree ディレクトリ名を受け取る
 2. 未指定なら `git worktree list` を実行し、結果を提示して `AskUserQuestion` で選ばせる
-3. 切替先のフルパスを決定: `/Users/bokuyamada/RRRRRRR777/Repositories/SicouLab/.claude/worktrees/{worktree名}`
+3. 切替先のフルパスを決定: `$REPO_ROOT/.claude/worktrees/{worktree名}`
 4. 切替先が存在するか `Glob` で確認する。なければ中止してユーザーに報告
 
 ### Phase 1.5: 切替先の整合性検査
@@ -91,8 +91,8 @@ PID ファイルが無く、かつポートが埋まっている場合は、`ps 
 切替先 worktree の `frontend/.env` と `backend/.env` を、メインリポジトリの実体へ向けるシンボリックリンクで再作成する。
 
 ```bash
-WT=/Users/bokuyamada/RRRRRRR777/Repositories/SicouLab/.claude/worktrees/{worktree名}
-MAIN=/Users/bokuyamada/RRRRRRR777/Repositories/SicouLab
+WT=$REPO_ROOT/.claude/worktrees/{worktree名}
+MAIN=$REPO_ROOT
 
 unlink "$WT/frontend/.env" 2>/dev/null || true
 unlink "$WT/backend/.env" 2>/dev/null || true
