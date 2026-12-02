@@ -1,0 +1,1 @@
+{ "name": "markdown-assist", "version": "0.1.0", "description": "入力欄で改行したとき、箇条書き（* - 1. - [ ]）の記号を次の行へ引き継ぐ" }
