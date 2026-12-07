@@ -48,7 +48,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || e.props.isSummary) {
       return next(e)
     }
@@ -56,12 +56,18 @@ export const register: Register = on => {
     if (!parts.some(part => part.kind === 'quote')) {
       return next(e)
     }
-    const { Box, Text, Markdown } = $.ui.resolve(e)
+    // 引用以外の部分はアプリ自身に描かせ、見出しや本文のテーマを当てたままにする。
+    const drawn = await Promise.all(
+      parts.map(part =>
+        part.kind === 'text' ? next({ ...e, props: { ...e.props, text: part.text } }) : null,
+      ),
+    )
+    const { Box, Text } = $.ui.resolve(e)
     return (
       <Box flexDirection="column" gap="sm">
-        {parts.map(part =>
+        {parts.map((part, i) =>
           part.kind === 'text' ? (
-            <Markdown text={part.text} />
+            drawn[i]
           ) : (
             <Box flexDirection="column" backgroundColor={QUOTE_BG} paddingX="md" paddingY="sm">
               {part.text.split('\n').map(line => (
