@@ -1,0 +1,76 @@
+import type { Register, ThemeSetArgs } from 'claude-code'
+
+// 見出しはアクセント色の太字で大きめにし、本文は文字と行間を詰める。
+// 自分の発言は青い吹き出しにして往復の区切りを見せる。
+// 色は名前で指定しているので、ライトとダークの両方でアプリの配色に従う。
+const LOOK: ThemeSetArgs = {
+  style: {
+    Heading: { color: 'text-accent', fontWeight: 'bold', fontSize: 18, lineHeight: 26 },
+    Text: { fontSize: 14, lineHeight: 21 },
+    UserMessage: { backgroundColor: 'fill-accent', color: 'on-accent', radius: 12 },
+  },
+}
+
+// 返信の中で、1行目が「閣下」のコードブロックは、自分の質問を引用した枠として扱う。
+// Desktop はコードブロックの色を変えられないため、その枠だけを自前の青い枠に描き替える。
+// 青はダークモードで描かれた自分の吹き出しの色に合わせた値で、文字は白にする。
+const QUOTE_BG = '#1f3253'
+const QUOTE_TEXT = '#ffffff'
+const QUOTE = /^```[^\n]*\n(閣下\n[\s\S]*?)\n```[ \t]*$/gm
+
+type Part = { kind: 'text' | 'quote'; text: string }
+
+const splitQuotes = (text: string): Part[] => {
+  const parts: Part[] = []
+  let last = 0
+  for (const m of text.matchAll(QUOTE)) {
+    const start = m.index ?? 0
+    const before = text.slice(last, start).trim()
+    if (before !== '') parts.push({ kind: 'text', text: before })
+    parts.push({ kind: 'quote', text: m[1] ?? '' })
+    last = start + m[0].length
+  }
+  const rest = text.slice(last).trim()
+  if (rest !== '') parts.push({ kind: 'text', text: rest })
+  return parts
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    try {
+      const set = await $.theme.set(LOOK)
+      if (!set.isDrawn) {
+        $.ui.log(`readable-transcript: ${set.reason}`)
+      }
+    } catch (error) {
+      $.ui.log(`readable-transcript: ${String(error)}`)
+    }
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+    if (e.surface !== 'desktop' || e.props.isSummary) {
+      return next(e)
+    }
+    const parts = splitQuotes(e.props.text)
+    if (!parts.some(part => part.kind === 'quote')) {
+      return next(e)
+    }
+    const { Box, Text, Markdown } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column" gap="sm">
+        {parts.map(part =>
+          part.kind === 'text' ? (
+            <Markdown text={part.text} />
+          ) : (
+            <Box flexDirection="column" backgroundColor={QUOTE_BG} paddingX="md" paddingY="sm">
+              {part.text.split('\n').map(line => (
+                <Text color={QUOTE_TEXT}>{line === '' ? ' ' : line}</Text>
+              ))}
+            </Box>
+          ),
+        )}
+      </Box>
+    )
+  })
+}
