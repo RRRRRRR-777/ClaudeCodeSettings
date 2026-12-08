@@ -11,25 +11,29 @@ const LOOK: ThemeSetArgs = {
   },
 }
 
-// 返信の先頭にある、1行目が「閣下」のコードブロックは、自分の質問を引用した枠として扱う。
+// 返信の中で、1行目が「閣下」のコードブロックは、自分の質問を引用した枠として扱う。
 // Desktop はコードブロックの色を変えられないため、その枠だけを自前の青い枠に描き替える。
-// 残りの本文はアプリ自身に1回だけ描かせ、見出しや本文のテーマを当てたままにする。
-// アプリに描かせる部分を2つ以上に分けると、2つ目からが表示されないため、先頭の枠だけを扱う。
-// 先頭以外にある引用は、普通のコードブロックのまま残る。
 // 青は自分の吹き出しに描かれる色に合わせた値で、文字は白にする。
 const QUOTE_BG = '#306ed7'
 const QUOTE_TEXT = '#ffffff'
-const LEADING_QUOTE = /^\s*```[^\n]*\n(閣下\n[\s\S]*?)\n```[ \t]*(?:\n|$)/
+const QUOTE = /^```[^\n]*\n(閣下\n[\s\S]*?)\n```[ \t]*$/gm
 
-// 先頭に続く引用を順に取り出し、残りの本文と分ける。
-const splitLeadingQuotes = (text: string): { quotes: string[]; rest: string } => {
-  const quotes: string[] = []
-  let rest = text
-  for (let m = LEADING_QUOTE.exec(rest); m !== null; m = LEADING_QUOTE.exec(rest)) {
-    quotes.push(m[1] ?? '')
-    rest = rest.slice(m[0].length)
+type Part = { kind: 'text' | 'quote'; text: string }
+
+// 返信を、引用の枠とそれ以外の本文に順に分ける。
+const splitQuotes = (text: string): Part[] => {
+  const parts: Part[] = []
+  let last = 0
+  for (const m of text.matchAll(QUOTE)) {
+    const start = m.index ?? 0
+    const before = text.slice(last, start).trim()
+    if (before !== '') parts.push({ kind: 'text', text: before })
+    parts.push({ kind: 'quote', text: m[1] ?? '' })
+    last = start + m[0].length
   }
-  return { quotes, rest: rest.trim() }
+  const rest = text.slice(last).trim()
+  if (rest !== '') parts.push({ kind: 'text', text: rest })
+  return parts
 }
 
 export const register: Register = on => {
@@ -49,22 +53,33 @@ export const register: Register = on => {
     if (e.surface !== 'desktop' || e.props.isSummary) {
       return next(e)
     }
-    const { quotes, rest } = splitLeadingQuotes(e.props.text)
-    if (quotes.length === 0) {
+    const parts = splitQuotes(e.props.text)
+    if (!parts.some(part => part.kind === 'quote')) {
       return next(e)
     }
-    const body = rest === '' ? null : await next({ ...e, props: { ...e.props, text: rest } })
-    const { Box, Text } = $.ui.resolve(e)
+    // アプリ自身に描かせる本文は1か所だけにする。2か所以上にすると、2つ目からが表示されないため。
+    // 最初の本文はアプリに描かせて見出しや本文のテーマを当て、2つ目からの本文は Markdown で描く。
+    const firstText = parts.findIndex(part => part.kind === 'text')
+    const body =
+      firstText < 0
+        ? null
+        : await next({ ...e, props: { ...e.props, text: parts[firstText]?.text ?? '' } })
+    const { Box, Text, Markdown } = $.ui.resolve(e)
     return (
       <Box flexDirection="column" gap="sm">
-        {quotes.map(quote => (
-          <Box flexDirection="column" backgroundColor={QUOTE_BG} paddingX="md" paddingY="sm">
-            {quote.split('\n').map(line => (
-              <Text color={QUOTE_TEXT}>{line === '' ? ' ' : line}</Text>
-            ))}
-          </Box>
-        ))}
-        {body}
+        {parts.map((part, i) =>
+          part.kind === 'quote' ? (
+            <Box flexDirection="column" backgroundColor={QUOTE_BG} paddingX="md" paddingY="sm">
+              {part.text.split('\n').map(line => (
+                <Text color={QUOTE_TEXT}>{line === '' ? ' ' : line}</Text>
+              ))}
+            </Box>
+          ) : i === firstText ? (
+            body
+          ) : (
+            <Markdown text={part.text} />
+          ),
+        )}
       </Box>
     )
   })
