@@ -1,0 +1,43 @@
+# 最小の project。章名・章の数・フォント・色・画面の領域はここで決める。
+# 書かなかった項目は scripts/project.py の DEFAULTS が補う。
+
+[video]
+width = 1920
+height = 1080
+fps = 30
+
+[fonts]
+# 空なら macOS のヒラギノ角ゴシック、Linux の Noto Sans CJK などを探す。
+# project からの相対パスも使える (例: "fonts/NotoSansJP-Regular.otf")
+regular = ""
+bold = ""
+
+[layout]
+fig = [80, 130, 1840, 790]   # 図を描く領域。はみ出しは自動検査で指摘される
+sub = [810, 950]             # 字幕帯の y (上, 下)
+bar_y0 = 975                 # 章バーの上端
+
+[colors]
+accent = "#1F3A93"
+
+[palette]                    # 題材の色の割り当て。場面から get().palette["A"] で読む
+A = "#2F6FDB"
+B = "#2E9E5B"
+C = "#7A6FA8"
+warn = "#C0392B"
+
+[[chapters]]
+id = "intro"
+name = "導入"
+
+[[chapters]]
+id = "main"
+name = "本論"
+
+[tags.example]
+label = "講義用の例"
+color = "#D2691E"
+
+[tags.fake]
+label = "架空の数値"
+color = "#8B5A2B"

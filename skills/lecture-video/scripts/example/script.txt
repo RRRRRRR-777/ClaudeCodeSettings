@@ -1,0 +1,16 @@
+# 最小の原稿。書式:
+#   == chapter <章id>                              project.toml の [[chapters]] の id
+#   -- <場面> <段階> [pause=秒] [anim=名前] [must=語|語]   次の1行が字幕の文面
+== chapter intro
+-- scores 1 pause=0.8
+この動画では、テストの得点を例に、平均の意味を確かめます。
+-- scores 2 anim=shift
+横軸に得点を取り、三人の得点を点で示します。
+
+== chapter main
+-- compare 1 must=平均
+次に、二つのクラスの平均を表で比べます。
+-- compare 2
+ヒストグラムを描くと、平均が同じでも、散らばりが違うことが分かります。
+-- compare 3 pause=3.0
+平均だけで判断してよいか、少し考えてください。
