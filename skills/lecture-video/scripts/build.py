@@ -4,6 +4,9 @@
   build.py --project P --scenes a,b           部分 -> <build>/partial_a_b/
   オプション:
     --no-video         時刻表・SRT・原稿だけ作る
+    --jobs N           場面ごとの映像片を N 並列で描く (既定は CPU 数の半分)
+    --no-cache         片のキャッシュ (<build>/piece_cache) を使わず、全場面を描き直す
+    --serial           従来の方式 (全フレームを1本の ffmpeg へ流す)。検証用
     --mobile           720p・15fps・CRF30・モノラル64k のモバイル版 (<name>_mobile.mp4) も同時に出す
     --asr              音声認識で照合し、不一致の区間を自動で取り直す (最大回数は --retakes か [asr] max_retakes)
     --retakes N        自動の取り直しの最大回数 (0 で照合だけ)
@@ -29,6 +32,9 @@ def main():
     g.add_argument("--scenes", help="カンマ区切りの場面名")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--mobile", action="store_true")
+    ap.add_argument("--jobs", type=int, help="片の並列数 (既定は CPU 数の半分)")
+    ap.add_argument("--no-cache", action="store_true", help="片のキャッシュを使わない")
+    ap.add_argument("--serial", action="store_true", help="従来の1本流しの書き出し")
     ap.add_argument("--asr", action="store_true")
     ap.add_argument("--retakes", type=int)
     ap.add_argument("--name", default="lecture_draft")
@@ -76,7 +82,12 @@ def main():
     outputs.write_transcript(tl, od / f"{base}_script.md")
     if not args.no_video:
         mp = od / f"{base}_mobile.mp4" if args.mobile else None
-        outputs.write_video(tl, od / "narration.wav", od / f"{base}.mp4", mp)
+        if args.serial:
+            outputs.write_video(tl, od / "narration.wav", od / f"{base}.mp4", mp)
+        else:
+            import pieces
+            pieces.write_video_pieces(tl, od / "narration.wav", od / f"{base}.mp4", mp,
+                                      jobs=args.jobs, use_cache=not args.no_cache)
     if rows is not None:
         print(f"[asr] 不一致が残った区間 {sum(1 for r in rows if not r['ok'])} ")
 

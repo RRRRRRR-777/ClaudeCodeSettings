@@ -91,6 +91,7 @@ class Project:
         self.audio_raw = self.audio / "raw"
         self.asr_cache = self.build / "asr_cache"
         self.check = self.build / "check"
+        self.piece_cache = self.build / "piece_cache"
         t = c["tools"]
         self.ffmpeg = t["ffmpeg"] or shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
         self.ffprobe = t["ffprobe"] or shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"

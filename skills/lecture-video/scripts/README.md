@@ -100,6 +100,9 @@ Apple Silicon の macOS を前提とする。音声合成と認識に mlx を使
 | 全編を作る | `python build.py --project P --all` |
 | 本編とモバイル版を同時に出す | `python build.py --project P --all --mobile` |
 | 照合と自動の取り直しを含める | `python build.py --project P --all --asr [--retakes N]` |
+| 並列数を指定する | `python build.py --project P --all --jobs 8`（既定は CPU 数の半分） |
+| 場面のキャッシュを使わず描き直す | `python build.py --project P --all --no-cache` |
+| 従来の1本流しで書き出す（検証用） | `python build.py --project P --all --serial` |
 | 一部の場面だけ | `python build.py --project P --scenes a,b` |
 | 時刻表・SRT・原稿だけ | `python build.py --project P --all --no-video` |
 | 区間の音声を取り直す | `python build.py --project P --all --redo s018,s097` |
@@ -120,6 +123,7 @@ Apple Silicon の macOS を前提とする。音声合成と認識に mlx を使
 | `<name>.srt`, `<name>_script.md` | 字幕、時刻付き原稿 |
 | `timeline.json`, `narration.wav` | 時刻表、連結した音声 |
 | `asr_report.md` | 照合の報告（不一致、かな数の外れ値、全区間、正規化後の差分） |
+| `piece_cache/` | 場面ごとの映像片のキャッシュ（`<キー>.mp4`）。下の「場面ごとの並列描画とキャッシュ」を参照 |
 | `audio/raw/`, `asr_cache/` | 合成と認識のキャッシュ。読み上げ文と話者設定、音声の中身で引く |
 
 ### 自動の取り直し
@@ -131,6 +135,21 @@ Apple Silicon の macOS を前提とする。音声合成と認識に mlx を使
 | 残す音声 | 採点値が最も高い合成結果。必須語が欠けた合成は 0.5 を超えない |
 | 一致率の正規化 | ひらがなに直す。長音記号は直前のかなの母音に開く（落とさない） |
 | 限界 | 通し認識（final_asr）では、区間の端の語が隣の区間に寄ることがある。末尾の無音で「ご視聴ありがとうございました」のような幻聴が出ることがある |
+
+## 場面ごとの並列描画とキャッシュ
+
+| 項目 | 内容 |
+|---|---|
+| 片 | 連続する同じ場面の区間を1つの映像片（H.264 yuv420p、同じ fps・解像度・GOP）にする。同じ場面でも間に別の場面を挟めば別の片 |
+| 並列 | 片を `multiprocessing`（spawn）で `--jobs N` 並列に作る。既定は CPU 数の半分。各 ffmpeg のスレッド数は CPU 数 ÷ 並列数 |
+| 連結 | ffmpeg concat demuxer（`-c copy`）で片をつなぎ、`narration.wav` を AAC にして本編にする。`--mobile` は連結済みの映像から変換する |
+| 境目 | 片の開始フレームは `round(場面の開始秒 × fps)`。片のフレーム数は次の片の開始フレームとの差。合計は総フレーム数に一致し、音声との尺のずれは1フレーム以内 |
+| 置き場所 | `<build>/piece_cache/<キー>.mp4`。`--build` で変えられる。古い片は自動では消さない（`piece_cache/` を消せば全場面を描き直す） |
+| キー | 場面のソース（`scenes/<場面>.py` と `scenes/_*.py`）、片の区間の文面・段階・anim・字幕・場面内の相対時刻と刻みとの位相・フレーム数、`project.toml` の `video` `colors` `text_safe` `palette` `layout` `subtitle` `chapters` `tags` `fonts`、フォントのパス、共通部品（`canvas` `layout` `parts` `render` `scenekit` `subtitles` `pieces` `outputs`）のソースのハッシュ |
+| キーに入れないもの | 音声合成・認識・モバイル・パスの設定、動画全体の中での位置。そのため前の場面が長くなっても、刻みとの位相が同じなら後の片は再利用する |
+| ログ | `[video] 片 N: 再利用 n / 描き直し m` |
+
+テストは `python -m unittest discover -s tests`（`scripts/` で実行）。
 
 ## 場面モジュールの書き方
 
@@ -193,6 +212,16 @@ register(SceneSpec(name="scores", draw=draw, title="得点を点で示す", tag=
 | `tts.py`, `timeline.py` | 合成とキャッシュ、無音の切り詰め、時刻表 |
 | `subtitles.py` | 字幕のまとまり分けと時間の割り振り |
 | `canvas.py`, `layout.py`, `parts.py`, `render.py` | 描画の土台、画面の共通部分、汎用部品、フレームの組み立て |
-| `outputs.py` | MP4（本編とモバイル版）、SRT、時刻付き原稿 |
+| `outputs.py` | 従来方式の MP4、モバイル版の設定、SRT、時刻付き原稿 |
+| `pieces.py` | 場面ごとの映像片の割り当て、キャッシュキー、並列描画、連結 |
+| `tests/` | 片の割り当てとキャッシュキーのテスト（unittest） |
 | `asr_check.py`, `retake.py`, `final_asr.py` | 照合、自動の取り直し、完成 MP4 の通し照合 |
 | `preview.py`, `extract_frames.py` | 静止画の確認 |
+
+## 制約
+
+- 場面の境目の1フレーム（場面の最初のフレーム）だけは、従来方式と画素が違う。従来方式は直前の場面の末尾を映し、新方式は場面の冒頭（フェードの開始）から始める。
+- 片は場面ごとに独立して描くため、場面のモジュールが別の場面の状態（グローバル変数など）に依存してはいけない。
+- 場面のモジュールが `scenes/` の外のファイルを import しても、そのソースはキーに入らない。変えたときは `--no-cache` を使う。
+- キャッシュは自動で掃除しない。ffmpeg や x264 のバージョンを変えたときも、`--no-cache` で描き直す。
+- 場面の途中で動画全体の位置が半フレームなどずれると位相が変わり、その片は描き直しになる。
