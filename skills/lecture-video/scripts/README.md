@@ -10,8 +10,8 @@ Apple Silicon の macOS を前提とする。音声合成と認識に mlx を使
 | 手順 | コマンド |
 |---|---|
 | ffmpeg | `brew install ffmpeg` |
-| venv | `uv venv ~/lecture-venv --python 3.12` |
-| 依存 | `uv pip install --python ~/lecture-venv/bin/python mlx-audio mlx-whisper soundfile pykakasi pillow numpy` |
+| venv | `uv venv ~/.local/share/lecture-video/venv --python 3.12` |
+| 依存 | `uv pip install --python ~/.local/share/lecture-video/venv/bin/python -r requirements.txt` |
 | モデル | 初回の実行時に Hugging Face から取得する。合成 `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16`、認識 `mlx-community/whisper-large-v3-turbo` |
 
 - Python は 3.11 以上（設定に標準の `tomllib` を使う）。
