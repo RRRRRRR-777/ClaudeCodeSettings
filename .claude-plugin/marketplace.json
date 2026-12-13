@@ -3,6 +3,7 @@
   "owner": { "name": "RRRRRRR-777" },
   "plugins": [
     { "name": "readable-transcript", "source": "./mods/readable-transcript" },
-    { "name": "markdown-assist", "source": "./mods/markdown-assist" }
+    { "name": "markdown-assist", "source": "./mods/markdown-assist" },
+    { "name": "session-tabs", "source": "./mods/session-tabs" }
   ]
 }

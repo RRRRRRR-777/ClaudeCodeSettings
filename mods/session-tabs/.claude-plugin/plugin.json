@@ -1,0 +1,6 @@
+{
+  "name": "session-tabs",
+  "version": "0.3.1",
+  "description": "右側のパネルに、ほかのセッションをサイドバーと同じ見出しで並べ、クリックか上下キーで移る",
+  "types": "./types/index.d.ts"
+}
