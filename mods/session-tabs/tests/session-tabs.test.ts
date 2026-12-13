@@ -98,6 +98,7 @@ const LIST = { in: 'list' } as const
 type PaneUi = Mounted<'desktop', 'Pane'>
 
 const ROW_PREFIX = 'row-'
+const ACTION_PREFIX = 'action-'
 const LONG_PRESS_MS = 500
 
 /** 一覧の行の id を、上から順に返す。 */
@@ -114,9 +115,11 @@ const rowIds = async ($: Engine) => {
 
 /** 開いているメニューの項目を、上から順に返す。 */
 const menuTexts = async (ui: PaneUi) => {
-  const buttons = await ui.findAll({ type: 'Button', ...LIST })
+  const boxes = await ui.findAll({ type: 'Box', ...LIST })
 
-  return buttons.map(({ text }) => text)
+  return boxes
+    .filter(({ key }) => key?.startsWith(ACTION_PREFIX))
+    .map(({ text }) => text)
 }
 
 /** 描かれた行の高さを上から足して、その行の中央を指すポインターの位置を返す。 */
@@ -147,6 +150,14 @@ const rowPoint = (ui: PaneUi, id: string) => pointAt(ui, `${ROW_PREFIX}${id}`)
 const click = async (ui: PaneUi, id: string) => {
   const point = await rowPoint(ui, id)
   await ui.pointer({ ...point, type: 'down', button: 'left' })
+  await ui.pointer({ ...point, type: 'up', button: 'left' })
+}
+
+/** 開いているメニューの項目を、ゆっくり押して離す。 */
+const choose = async (ui: PaneUi, action: string) => {
+  const point = await pointAt(ui, `${ACTION_PREFIX}${action}`)
+  await ui.pointer({ ...point, type: 'down', button: 'left' })
+  await ui.advance(LONG_PRESS_MS)
   await ui.pointer({ ...point, type: 'up', button: 'left' })
 }
 
@@ -464,14 +475,31 @@ test('状態ごとに、その状態の印を出す', async ($, on) => {
   await ui.unmount()
 })
 
-test('Client の中の Button には Svg を入れない。画面が子をすべて捨てるため', async ($, on) => {
+test('Client の中に Button を置かない。Button の上で押した位置が、一覧に届かないため', async ($, on) => {
   await start($, on, () => answer(JSON.stringify([session('a')])))
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await longPress(ui, 'a')
-  const buttons = await ui.findAll({ type: 'Button', ...LIST })
-  expect(buttons.length).toBe(3)
-  expect(JSON.stringify(buttons)).not.toContain('"Svg"')
+  expect(await menuTexts(ui)).toContain('Archive')
+  expect(await ui.findAll({ type: 'Button', ...LIST })).toEqual([])
+  await ui.unmount()
+})
+
+test('メニューの項目を押したまま外へ動かすと、選ばない', async ($, on) => {
+  const { calls } = await start($, on, () =>
+    answer(JSON.stringify([session('a')])),
+  )
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  calls.length = 0
+  const pin = await pointAt(ui, 'action-pin')
+  const archive = await pointAt(ui, 'action-archive')
+  await ui.pointer({ ...archive, type: 'down', button: 'left' })
+  await ui.pointer({ ...pin, type: 'move' })
+  await ui.pointer({ ...pin, type: 'up', button: 'left' })
+  expect(calls).toEqual([])
+  expect(await menuTexts(ui)).toContain('Archive')
   await ui.unmount()
 })
 
@@ -654,7 +682,7 @@ const startWithRemote = async (
 const chooseForA = async ($: Engine, action: string) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await longPress(ui, 'a')
-  await ui.press({ key: action, ...LIST })
+  await choose(ui, action)
   await ui.unmount()
 }
 
@@ -795,7 +823,7 @@ test('メニューで選んだ操作をアプリに頼み、一覧を取り直�
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await longPress(ui, 'a')
     calls.length = 0
-    await ui.press({ key: action, ...LIST })
+    await choose(ui, action)
     expect(calls[0]).toBe(expected)
     expect(calls[1]).toContain('list_sessions')
     expect(await menuTexts(ui)).toEqual([])
@@ -806,7 +834,7 @@ test('メニューで選んだ操作をアプリに頼み、一覧を取り直�
   await clock.advance(REFRESH_MS)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await longPress(ui, 'a')
-  await ui.press({ key: 'unpin', ...LIST })
+  await choose(ui, 'unpin')
   await ui.unmount()
   expect(calls).toContain(
     'ccd_sidebar set_pinned {"session_id":"a","pinned":false}',
@@ -833,7 +861,7 @@ test('アプリがアーカイブを断ったら、理由とサイドバーで�
     refused = text
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await longPress(ui, 'a')
-    await ui.press({ key: 'archive', ...LIST })
+    await choose(ui, 'archive')
     await ui.unmount()
 
     expect(toasts.at(-1)).toBe(
@@ -855,7 +883,7 @@ test('知らない理由とアーカイブ以外の失敗は、アプリの文�
   for (const action of ['archive', 'pin']) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await longPress(ui, 'a')
-    await ui.press({ key: action, ...LIST })
+    await choose(ui, action)
     await ui.unmount()
   }
 
