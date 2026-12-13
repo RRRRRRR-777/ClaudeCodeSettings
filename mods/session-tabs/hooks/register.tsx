@@ -2,6 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult, Register } from 'claude-code'
 
 import type { SessionTab, SessionTabs } from '../types'
+import {
+  addProject,
+  parseCommand,
+  projectSections,
+  toProjects,
+} from './projects'
+import type { Project } from './projects'
 import { sessionList } from './session-list'
 import { groupSessions } from './sessions'
 
@@ -10,6 +17,14 @@ const LIST_LIMIT = 50
 const PANE = 'session-tabs'
 const PANE_COLUMNS = 36
 const LIST = 'list'
+const PROJECTS_KEY = 'projects'
+
+const USAGE = [
+  '使い方',
+  `/${PANE} … パネルを開く`,
+  `/${PANE} add <Project のリンク> <名前> … Project を登録する`,
+  `/${PANE} remove <名前> … 登録を消す`,
+].join('\n')
 
 const view = atom(
   { plugin: 'session-tabs', key: 'view' } as const,
@@ -29,6 +44,18 @@ const messageOf = (error: unknown) =>
 const textOf = ({ content }: McpToolResult) =>
   content.find(block => block.type === 'text')?.text ?? ''
 
+/** 登録した Project は、すべてのセッションで共有する。 */
+const loadProjects = async ($: EngineInterface) =>
+  toProjects(await $.store.get(PROJECTS_KEY))
+
+const saveProjects = async (
+  $: EngineInterface,
+  projects: readonly Project[],
+) => {
+  await $.store.set(PROJECTS_KEY, projects)
+  await refresh($)
+}
+
 const fetchTabs = async ($: EngineInterface): Promise<SessionTabs> => {
   try {
     const result = await $.mcp.call('ccd_session_mgmt', 'list_sessions', {
@@ -38,7 +65,13 @@ const fetchTabs = async ($: EngineInterface): Promise<SessionTabs> => {
 
     return result.isError
       ? { sections: [], error: text }
-      : { sections: groupSessions(text), error: null }
+      : {
+          sections: [
+            ...projectSections(await loadProjects($)),
+            ...groupSessions(text),
+          ],
+          error: null,
+        }
   } catch (error) {
     return { sections: [], error: messageOf(error) }
   }
@@ -130,6 +163,39 @@ const answerRequest = async ($: EngineInterface, data: unknown) => {
   }
 }
 
+const runCommand = async ($: EngineInterface, args: string) => {
+  const command = parseCommand(args)
+
+  if (command.kind === 'open') {
+    await update($, isDismissed, () => false)
+    await openPane($)
+
+    return 'セッションのパネルを開いた。'
+  }
+
+  if (command.kind === 'add') {
+    const { project } = command
+    await saveProjects($, addProject(await loadProjects($), project))
+
+    return `「${project.name}」を登録した。`
+  }
+
+  if (command.kind === 'remove') {
+    const projects = await loadProjects($)
+    const kept = projects.filter(({ name }) => name !== command.name)
+
+    if (kept.length === projects.length) {
+      return `「${command.name}」という名前の Project は登録されていない。`
+    }
+
+    await saveProjects($, kept)
+
+    return `「${command.name}」の登録を消した。`
+  }
+
+  return USAGE
+}
+
 export const register: Register = on => {
   let canUseKeys = true
 
@@ -150,7 +216,8 @@ export const register: Register = on => {
 
     await $.command.register({
       name: PANE,
-      description: 'ほかのセッションへ移るパネルを開く',
+      description: 'ほかのセッションへ移るパネルを開く。Project の登録もできる',
+      argumentHint: '[add <リンク> <名前> | remove <名前>]',
     })
     void openPaneUnasked($)
     void refreshOnce()
@@ -166,12 +233,9 @@ export const register: Register = on => {
     return attached
   })
 
-  on('command.run', { command: PANE }, async $ => {
-    await update($, isDismissed, () => false)
-    await openPane($)
-
-    return { text: 'セッションのパネルを開いた。' }
-  })
+  on('command.run', { command: PANE }, async ($, e) => ({
+    text: await runCommand($, e.args),
+  }))
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const closed = await next(e)

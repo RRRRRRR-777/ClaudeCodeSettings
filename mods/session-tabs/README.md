@@ -28,9 +28,12 @@ claude plugin install session-tabs --marketplace RRRRRRR-777/ClaudeCodeSettings
 | Enter | 選んだセッションへ移る |
 | ⌘. | サイドパネルを隠す、または表示する |
 | `/session-tabs` | 閉じたパネルを開き直す |
+| `/session-tabs add <Project のリンク> <名前>` | Claude Project をパネルに登録する |
+| `/session-tabs remove <名前>` | Project の登録を消す |
 
 - 見出しは、サイドバーを状態別に分けたときと同じ Pinned、Needs input、Ready for review、Working、Idle にする
-- 表示は10件までとし、超えた分は Idle の古いものから減らす。Idle 以外は減らさない
+- 登録した Project は、Projects の見出しで一番上に並べる。登録は、この Mac のすべてのセッションで共有する
+- 表示は10件までとし、超えた分は Idle の古いものから減らす。Idle 以外と Project は減らさない
 
 ## 動作環境
 - macOS の Claude デスクトップアプリの Code タブ。バージョン 19.9903.1 で確認した
@@ -38,4 +41,6 @@ claude plugin install session-tabs --marketplace RRRRRRR-777/ClaudeCodeSettings
 
 ## 制限
 - ↑↓ を使える間は、アプリのほかのショートカットが反映されないことがある。Esc を押すと戻る
+- Claude Project は自動では並ばない。MOD が使えるセッションの一覧に、Project が含まれないため
+- Project の行には、入力待ちや未読などの状態を表示しない
 - サイドバーの分け方を変えても、パネルの見出しは変わらない

@@ -39,6 +39,7 @@ const start = async (
   placed: UiOpenResult = { isPlaced: true },
 ) => {
   const clock = mock.clock(on)
+  mock.store(on)
   const opened: string[] = []
   const toasts: string[] = []
   const calls: string[] = []
@@ -403,6 +404,78 @@ test('印は Button の外に置く。Client の中の Button は Svg を描け�
   await ui.unmount()
 })
 
+const PROJECT_URL = 'https://claude.ai/code/project/chan_abc123'
+
+const runCommand = ($: Engine, args: string) =>
+  $.command.run({
+    command: 'session-tabs',
+    args,
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 120 },
+  })
+
+test('登録した Project を一番上に出し、押すとその画面を開く', async ($, on) => {
+  const opened = recordOpened(on)
+  await start($, on, () =>
+    answer(JSON.stringify([session('a'), session('b', { pinned: true })])),
+  )
+
+  const { text } = await runCommand($, `add ${PROJECT_URL}?thread=x 週次 レポート`)
+  expect(text).toBe('「週次 レポート」を登録した。')
+  expect(await listTexts($)).toEqual([
+    'Projects',
+    '週次 レポート',
+    'Pinned',
+    'b',
+    'Idle',
+    'a',
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await iconAlt(ui, 'chan_abc123', LIST)).toBe('Project')
+  await ui.press({ key: 'chan_abc123' })
+  await ui.unmount()
+
+  expect(opened).toEqual([openCommand('project/chan_abc123')])
+})
+
+test('アプリのリンクでも登録でき、同じ Project は名前だけを変える', async ($, on) => {
+  await start($, on)
+  await runCommand($, `add ${PROJECT_URL} 前の名前`)
+  await runCommand($, 'add claude://claude.ai/epitaxy/project/chan_def456 別')
+  await runCommand($, `add ${PROJECT_URL} 新しい名前`)
+
+  expect(await listTexts($)).toEqual(['Projects', '新しい名前', '別'])
+})
+
+test('名前を指定して登録を消す', async ($, on) => {
+  await start($, on, () => answer(JSON.stringify([session('a')])))
+  await runCommand($, `add ${PROJECT_URL} 週次`)
+
+  const missing = await runCommand($, 'remove 月次')
+  expect(missing.text).toBe('「月次」という名前の Project は登録されていない。')
+  expect(await listTexts($)).toEqual(['Projects', '週次', 'Idle', 'a'])
+
+  await runCommand($, 'remove 週次')
+  expect(await listTexts($)).toEqual(['Idle', 'a'])
+})
+
+test('Project のリンクでない、または名前がない登録は、使い方を返して何も変えない', async ($, on) => {
+  await start($, on, () => answer(JSON.stringify([session('a')])))
+
+  for (const args of [
+    `add ${PROJECT_URL}`,
+    'add https://example.com/code/project/chan_abc123 名前',
+    'add https://claude.ai/code/session_abc123 名前',
+    'remove',
+    'list',
+  ]) {
+    const { text } = await runCommand($, args)
+    expect(text).toContain('使い方')
+  }
+  expect(await listTexts($)).toEqual(['Idle', 'a'])
+})
+
 test('一覧を取得できないときは理由を出す', async ($, on) => {
   await start($, on, () => answer('not allowed', true))
 
@@ -475,12 +548,7 @@ test('利用者が閉じた記録があれば、コマンドで開くまで開�
   const { opened } = await start($, on)
   expect(opened).toEqual([])
 
-  await $.command.run({
-    command: 'session-tabs',
-    args: '',
-    origin: { kind: 'composer' },
-    presentation: { isFullscreen: false, columns: 120 },
-  })
+  await runCommand($, '')
   expect(opened).toEqual(['session-tabs'])
   expect(isRecorded).toBe(false)
 })

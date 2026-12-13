@@ -54,6 +54,14 @@ const ring = (tone: Tone) =>
     '<circle cx="7" cy="7" r="2.5" fill="none" stroke="currentColor"/>',
   )
 
+/** Claude Project の行に出す印。アプリの図形ではなく、このMODで描いたフォルダ。 */
+const folder = (tone: Tone) =>
+  svg(
+    '0 0 14 14',
+    tone,
+    '<path fill="none" stroke="currentColor" stroke-linejoin="round" d="M1.5 4a1 1 0 0 1 1-1h2.6l1.4 1.5h5a1 1 0 0 1 1 1V10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/>',
+  )
+
 const IDLE_ICON: StateIcon = { source: ring(TONES.outline), alt: '待機中' }
 
 const STATE_ICONS: Readonly<Record<string, StateIcon>> = {
@@ -61,6 +69,7 @@ const STATE_ICONS: Readonly<Record<string, StateIcon>> = {
   working: { source: dot(TONES.muted, BLINK_STYLE), alt: '実行中' },
   unread: { source: dot(TONES.accent), alt: '未読' },
   failed: { source: glyph(WARNING_PATH, TONES.warning), alt: 'エラー' },
+  project: { source: folder(TONES.muted), alt: 'Project' },
 }
 
 export const iconOf = (state: string): StateIcon =>
