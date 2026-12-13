@@ -87,6 +87,23 @@ export const sessionList = ({
       )
     }
 
+    if (line.kind === 'note') {
+      return (
+        <Box
+          key={`note-${line.tab.id}`}
+          height={line.height}
+          flexShrink={0}
+          flexDirection="column"
+          justifyContent="center"
+          paddingLeft={MENU_INDENT}
+        >
+          <Box paddingX="xs">
+            <Text dimColor>{line.text}</Text>
+          </Box>
+        </Box>
+      )
+    }
+
     const { tab, action, height } = line
 
     // 文字だけの `Button` は画面側で中央にそろうため、`Box` に入れて左にそろえる。

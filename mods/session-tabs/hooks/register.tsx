@@ -8,10 +8,11 @@ import type {
   TabAction,
 } from '../types'
 import { linesOf } from './layout'
-import { ACTION_LABELS, appCallOf } from './menu'
+import { appCallOf, canArchiveLater, failureNotice } from './menu'
 import { projectSections, toProjects } from './projects'
 import { sessionList } from './session-list'
-import { groupSessions } from './sessions'
+import { groupSessions, toSessionDetail, toSessions } from './sessions'
+import type { ListedSession } from './sessions'
 
 const REFRESH_MS = 5000
 const LIST_LIMIT = 50
@@ -20,6 +21,8 @@ const PROJECTS_REFRESH_MS = 60_000
 const PANE = 'session-tabs'
 const PANE_COLUMNS = 36
 const LIST = 'list'
+/** ほかの端末との接続が切れたらアーカイブするセッションの記録。どのセッションの MOD でも実行できるよう、セッションをまたいで残す。 */
+const RESERVATION_PREFIX = 'archive:'
 
 /** アプリ(バージョン 19.9903.1)が Project の一覧に使う API。公開の仕様はなく、変わることがある。 */
 const PROJECTS_URL =
@@ -32,7 +35,7 @@ const PROJECTS_HEADERS = {
 const view = atom(
   { plugin: 'session-tabs', key: 'view' } as const,
   { sections: [], error: null },
-  { shape: 'tabs-4' },
+  { shape: 'tabs-7' },
 )
 
 const projectList = atom(
@@ -58,30 +61,166 @@ const isOnDesktop = async ($: EngineInterface) =>
 const isSame = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b)
 
-const fetchTabs = async ($: EngineInterface): Promise<SessionTabs> => {
+const callGetSession = ($: EngineInterface, id: string) =>
+  $.mcp.call('ccd_session_mgmt', 'get_session', { session_id: id })
+
+const readReservedIds = async ($: EngineInterface) =>
+  (await $.store.keys())
+    .filter(key => key.startsWith(RESERVATION_PREFIX))
+    .map(key => key.slice(RESERVATION_PREFIX.length))
+
+type Fetched = { tabs: SessionTabs; sessions: readonly ListedSession[] }
+
+const fetchTabs = async ($: EngineInterface): Promise<Fetched> => {
+  const failed = (error: string): Fetched => ({
+    tabs: { sections: [], error },
+    sessions: [],
+  })
+
   try {
     const result = await $.mcp.call('ccd_session_mgmt', 'list_sessions', {
       limit: LIST_LIMIT,
     })
     const text = textOf(result)
 
-    return result.isError
-      ? { sections: [], error: text }
-      : { sections: groupSessions(text), error: null }
+    if (result.isError) {
+      return failed(text)
+    }
+
+    const sessions = toSessions(text)
+    const sections = groupSessions(sessions, await readReservedIds($))
+
+    return { tabs: { sections, error: null }, sessions }
   } catch (error) {
-    return { sections: [], error: messageOf(error) }
+    return failed(messageOf(error))
   }
 }
 
-const refresh = async ($: EngineInterface) => {
+/** 一覧を取得して描き直し、取得したセッションを返す。 */
+const refresh = async (
+  $: EngineInterface,
+): Promise<readonly ListedSession[]> => {
   if (!(await isOnDesktop($))) {
+    return []
+  }
+
+  const { tabs, sessions } = await fetchTabs($)
+
+  if (!isSame(tabs, await read($, view))) {
+    await update($, view, () => tabs)
+  }
+
+  return sessions
+}
+
+/** アプリに操作を頼む。できなければ、その理由を返す。 */
+const askApp = async (
+  $: EngineInterface,
+  id: string,
+  action: TabAction,
+): Promise<string | null> => {
+  try {
+    const { server, tool, args } = appCallOf(action, id)
+    const result = await $.mcp.call(server, tool, args)
+
+    return result.isError ? textOf(result) : null
+  } catch (error) {
+    return messageOf(error)
+  }
+}
+
+const reserveArchive = async (
+  $: EngineInterface,
+  { id, title }: Pick<SessionTab, 'id' | 'title'>,
+) => {
+  try {
+    const result = await callGetSession($, id)
+
+    if (result.isError) {
+      throw new Error(textOf(result))
+    }
+
+    const { lastActivityAt = null } = toSessionDetail(textOf(result))
+    await $.store.set(`${RESERVATION_PREFIX}${id}`, lastActivityAt)
+    $.ui.toast(`「${title}」をパネルから外した。ほかの端末との接続が切れたらアーカイブする`)
+  } catch (error) {
+    $.ui.toast(`「${title}」を予約できなかった: ${messageOf(error)}`)
+  }
+}
+
+/** このセッション自身も一覧に出ないため、一覧にないだけでは予約を消さない。 */
+const isGone = async ($: EngineInterface, id: string) => {
+  const result = await callGetSession($, id)
+  const text = textOf(result)
+
+  return result.isError
+    ? /not found/.test(text)
+    : toSessionDetail(text).isArchived === true
+}
+
+/**
+ * 予約したセッションのプロセスが終わっていれば、接続が切れたとみてアーカイブする。予約のあとに使われていれば、予約を取り消す。
+ * 複数のセッションの MOD が同時に見るので、予約を消せた MOD だけが実行する。
+ */
+const settleReservation = async (
+  $: EngineInterface,
+  id: string,
+  sessions: readonly ListedSession[],
+) => {
+  const key = `${RESERVATION_PREFIX}${id}`
+  const { value, version } = await $.store.get(key, { isVersioned: true })
+
+  if (version === 0) {
     return
   }
 
-  const latest = await fetchTabs($)
+  const listed = sessions.find(({ sessionId }) => sessionId === id)
 
-  if (!isSame(latest, await read($, view))) {
-    await update($, view, () => latest)
+  if (listed === undefined) {
+    if (await isGone($, id)) {
+      await $.store.delete(key)
+    }
+
+    return
+  }
+
+  const { title, live, lastActivityAt = null } = listed
+  const isUsed = lastActivityAt !== value
+
+  if (live === true && !isUsed) {
+    return
+  }
+
+  const { isDeleted } = await $.store.delete(key, { ifVersion: version })
+
+  if (!isDeleted) {
+    return
+  }
+
+  if (isUsed) {
+    $.ui.toast(`「${title}」は使われたので、アーカイブの予約を取り消した`)
+
+    return
+  }
+
+  const refusal = await askApp($, id, 'archive')
+  $.ui.toast(
+    refusal === null
+      ? `「${title}」の接続が切れたので、アーカイブした`
+      : failureNotice('archive', title, refusal),
+  )
+}
+
+const refreshAndSettle = async ($: EngineInterface) => {
+  const sessions = await refresh($)
+
+  // 一覧を取得できなかったときは、接続が切れたかを判断できない。
+  if (sessions.length === 0) {
+    return
+  }
+
+  for (const id of await readReservedIds($)) {
+    await settleReservation($, id, sessions)
   }
 }
 
@@ -194,23 +333,21 @@ const hidePanel = async ($: EngineInterface) => {
   }
 }
 
-/** 行のメニューで選ばれた操作を実行する。実行中や固定中でアーカイブできない理由は、アプリが返す。 */
+/**
+ * 行のメニューで選ばれた操作を実行する。アーカイブできるかは、アプリが判定する。
+ * ほかの端末とつながっているために断られたら、接続が切れたときのアーカイブを予約する。
+ */
 const runAction = async (
   $: EngineInterface,
-  { id, title }: SessionTab,
+  tab: SessionTab,
   action: TabAction,
 ) => {
-  try {
-    const { server, tool, args } = appCallOf(action, id)
-    const result = await $.mcp.call(server, tool, args)
+  const refusal = await askApp($, tab.id, action)
 
-    if (result.isError) {
-      throw new Error(textOf(result))
-    }
-  } catch (error) {
-    $.ui.toast(
-      `「${title}」の ${ACTION_LABELS[action]} ができなかった: ${messageOf(error)}`,
-    )
+  if (refusal !== null && action === 'archive' && canArchiveLater(refusal)) {
+    await reserveArchive($, tab)
+  } else if (refusal !== null) {
+    $.ui.toast(failureNotice(action, tab.title, refusal))
   }
 
   await refresh($)
@@ -249,7 +386,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    const refreshOnce = skipWhileRunning(() => refresh($))
+    const refreshOnce = skipWhileRunning(() => refreshAndSettle($))
     const refreshProjectsOnce = skipWhileRunning(() => refreshProjects($))
     await $.command.register({
       name: PANE,
