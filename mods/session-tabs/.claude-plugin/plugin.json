@@ -1,6 +1,6 @@
 {
   "name": "session-tabs",
-  "version": "0.4.0",
-  "description": "右側のパネルに、ほかのセッションをサイドバーと同じ見出しで並べ、クリックか上下キーで移る",
+  "version": "0.6.0",
+  "description": "右側のパネルに、Project とほかのセッションをサイドバーと同じ見出しで並べ、クリックか上下キーで移る。長押しでアーカイブなどもできる",
   "types": "./types/index.d.ts"
 }

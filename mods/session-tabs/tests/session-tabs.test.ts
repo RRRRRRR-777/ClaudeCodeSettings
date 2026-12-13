@@ -1,8 +1,14 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, Mounted } from 'claude-code/testing'
-import type { On, RenderSurface, UiOpenResult } from 'claude-code'
+import type {
+  On,
+  RenderSurface,
+  SessionAuthorization,
+  UiOpenResult,
+} from 'claude-code'
 
 const REFRESH_MS = 5000
+const PROJECTS_REFRESH_MS = 60_000
 
 const PANE = {
   plugin: 'session-tabs',
@@ -35,17 +41,24 @@ const start = async (
   $: Engine,
   on: On,
   list: () => ReturnType<typeof answer> = () => answer('[]'),
-  surfaces: readonly RenderSurface[] = ['desktop'],
-  placed: UiOpenResult = { isPlaced: true },
+  {
+    surfaces = ['desktop'],
+    placed = { isPlaced: true },
+    authorization = null,
+  }: {
+    surfaces?: readonly RenderSurface[]
+    placed?: UiOpenResult
+    authorization?: SessionAuthorization
+  } = {},
 ) => {
   const clock = mock.clock(on)
-  mock.store(on)
   const opened: string[] = []
   const toasts: string[] = []
   const calls: string[] = []
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   on('session.surfaces', () => ({ value: surfaces }))
+  on('session.authorize', () => ({ value: authorization }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
     opened.push(e.id)
@@ -79,12 +92,66 @@ const start = async (
 
 const LIST = { in: 'list' } as const
 
-const buttonKeys = async ($: Engine) => {
+type PaneUi = Mounted<'desktop', 'Pane'>
+
+const ROW_PREFIX = 'row-'
+const LONG_PRESS_MS = 500
+
+/** 一覧の行の id を、上から順に返す。 */
+const rowIds = async ($: Engine) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const buttons = await ui.findAll({ type: 'Button', ...LIST })
+  const boxes = await ui.findAll({ type: 'Box', ...LIST })
   await ui.unmount()
 
-  return buttons.map(button => button.key)
+  return boxes
+    .map(({ key = '' }) => key)
+    .filter(key => key.startsWith(ROW_PREFIX))
+    .map(key => key.slice(ROW_PREFIX.length))
+}
+
+/** 開いているメニューの項目を、上から順に返す。 */
+const menuTexts = async (ui: PaneUi) => {
+  const buttons = await ui.findAll({ type: 'Button', ...LIST })
+
+  return buttons.map(({ text }) => text)
+}
+
+/** 描かれた行の高さを上から足して、その行の中央を指すポインターの位置を返す。 */
+const pointAt = async (ui: PaneUi, key: string) => {
+  let top = 0
+
+  for (const box of await ui.findAll({ type: 'Box', ...LIST })) {
+    const { height } = box.props as { height?: unknown }
+
+    if (typeof height !== 'number') {
+      continue
+    }
+
+    if (box.key === key) {
+      const y = top + height / 2
+
+      return { x: 3, y: Math.floor(y), fine: { x: 3, y }, ...LIST }
+    }
+
+    top += height
+  }
+
+  throw new Error(`${key} が描かれていない`)
+}
+
+const rowPoint = (ui: PaneUi, id: string) => pointAt(ui, `${ROW_PREFIX}${id}`)
+
+const click = async (ui: PaneUi, id: string) => {
+  const point = await rowPoint(ui, id)
+  await ui.pointer({ ...point, type: 'down', button: 'left' })
+  await ui.pointer({ ...point, type: 'up', button: 'left' })
+}
+
+const longPress = async (ui: PaneUi, id: string) => {
+  const point = await rowPoint(ui, id)
+  await ui.pointer({ ...point, type: 'down', button: 'left' })
+  await ui.advance(LONG_PRESS_MS)
+  await ui.pointer({ ...point, type: 'up', button: 'left' })
 }
 
 /** 見出しと行の文字を、上から順に返す。 */
@@ -171,8 +238,8 @@ test('固定したセッションは、状態に関係なく Pinned にだけ出
   expect(await listTexts($)).toEqual(['Pinned', 'pinned', 'Idle', 'a'])
 })
 
-test('10件を超えたら Idle の古い順に減らし、ほかの見出しは減らさない', async ($, on) => {
-  const idle = Array.from({ length: 11 }, (_, index) => `idle${index}`)
+test('20件を超えたら Idle の古い順に減らし、ほかの見出しは減らさない', async ($, on) => {
+  const idle = Array.from({ length: 21 }, (_, index) => `idle${index}`)
   await start($, on, () =>
     answer(
       JSON.stringify([
@@ -183,11 +250,11 @@ test('10件を超えたら Idle の古い順に減らし、ほかの見出しは
     ),
   )
 
-  expect(await buttonKeys($)).toEqual(['pinned', 'waiting', ...idle.slice(0, 8)])
+  expect(await rowIds($)).toEqual(['pinned', 'waiting', ...idle.slice(0, 18)])
 })
 
-test('固定や入力待ちだけで10件を超えても、すべて出す', async ($, on) => {
-  const waiting = Array.from({ length: 11 }, (_, index) => `w${index}`)
+test('固定や入力待ちだけで20件を超えても、すべて出す', async ($, on) => {
+  const waiting = Array.from({ length: 21 }, (_, index) => `w${index}`)
   await start($, on, () =>
     answer(
       JSON.stringify([
@@ -197,7 +264,7 @@ test('固定や入力待ちだけで10件を超えても、すべて出す', asy
     ),
   )
 
-  expect(await buttonKeys($)).toEqual(waiting)
+  expect(await rowIds($)).toEqual(waiting)
 })
 
 test('サイドチャットは並べない', async ($, on) => {
@@ -205,7 +272,7 @@ test('サイドチャットは並べない', async ($, on) => {
     answer(JSON.stringify([session('a'), session('side', { sideChat: true })])),
   )
 
-  expect(await buttonKeys($)).toEqual(['a'])
+  expect(await rowIds($)).toEqual(['a'])
 })
 
 test('押すと、そのセッションのリンクを開く', async ($, on) => {
@@ -213,7 +280,7 @@ test('押すと、そのセッションのリンクを開く', async ($, on) => 
   await start($, on, () => answer(JSON.stringify([session('a'), session('b')])))
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'b' })
+  await click(ui, 'b')
   await ui.unmount()
 
   expect(opened).toEqual([openCommand('b')])
@@ -358,7 +425,7 @@ test('アプリのリンクでないセッションは並べない', async ($, o
     ),
   )
 
-  expect(await buttonKeys($)).toEqual(['b'])
+  expect(await rowIds($)).toEqual(['b'])
 })
 
 test('状態が変わると、次の更新で表示が変わる', async ($, on) => {
@@ -394,34 +461,249 @@ test('状態ごとに、その状態の印を出す', async ($, on) => {
   await ui.unmount()
 })
 
-test('印は Button の外に置く。Client の中の Button は Svg を描けないため', async ($, on) => {
+test('Client の中の Button には Svg を入れない。画面が子をすべて捨てるため', async ($, on) => {
   await start($, on, () => answer(JSON.stringify([session('a')])))
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const button = await ui.find({ key: 'a', type: 'Button', ...LIST })
-  expect(JSON.stringify(button)).not.toContain('"Svg"')
-  expect(button?.text).toBe('a')
+  await longPress(ui, 'a')
+  const buttons = await ui.findAll({ type: 'Button', ...LIST })
+  expect(buttons.length).toBe(3)
+  expect(JSON.stringify(buttons)).not.toContain('"Svg"')
   await ui.unmount()
 })
 
-const PROJECT_URL = 'https://claude.ai/code/project/chan_abc123'
-
-const runCommand = ($: Engine, args: string) =>
-  $.command.run({
-    command: 'session-tabs',
-    args,
-    origin: { kind: 'composer' },
-    presentation: { isFullscreen: false, columns: 120 },
-  })
-
-test('登録した Project を一番上に出し、押すとその画面を開く', async ($, on) => {
+test('長押しすると、サイドバーと同じメニューを出し、離しても移らない', async ($, on) => {
   const opened = recordOpened(on)
+  const menus = {
+    idle: ['Pin', 'Mark as unread', 'Archive'],
+    unread: ['Pin', 'Mark as read', 'Archive'],
+    needs_input: ['Pin', 'Mark as completed', 'Archive'],
+    failed: ['Pin', 'Mark as completed', 'Archive'],
+    working: ['Pin', 'Archive'],
+  }
   await start($, on, () =>
-    answer(JSON.stringify([session('a'), session('b', { pinned: true })])),
+    answer(
+      JSON.stringify([
+        ...Object.keys(menus).map(state => session(state, { state })),
+        session('pinned', { pinned: true }),
+      ]),
+    ),
   )
 
-  const { text } = await runCommand($, `add ${PROJECT_URL}?thread=x 週次 レポート`)
-  expect(text).toBe('「週次 レポート」を登録した。')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const [id, labels] of Object.entries({
+    ...menus,
+    pinned: ['Unpin', 'Mark as unread', 'Archive'],
+  })) {
+    await longPress(ui, id)
+    expect(await menuTexts(ui)).toEqual(labels)
+  }
+  await ui.unmount()
+
+  expect(opened).toEqual([])
+})
+
+test('右クリックと control クリックでも、メニューを開く', async ($, on) => {
+  await start($, on, () => answer(JSON.stringify([session('a')])))
+
+  for (const press of [
+    { button: 'right' },
+    { button: 'left', ctrl: true },
+  ] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const point = await rowPoint(ui, 'a')
+    await ui.pointer({ ...point, ...press, type: 'down' })
+    await ui.pointer({ ...point, ...press, type: 'up' })
+    expect((await menuTexts(ui)).length).toBe(3)
+    await ui.unmount()
+  }
+})
+
+test('メニューの下の行も、押した位置の行として扱う', async ($, on) => {
+  await start($, on, () => answer(JSON.stringify([session('a'), session('b')])))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  await longPress(ui, 'b')
+  const keys = (await ui.findAll({ type: 'Box', ...LIST })).map(({ key }) => key)
+  expect(keys.indexOf('action-archive')).toBeGreaterThan(keys.indexOf('row-b'))
+  await ui.unmount()
+})
+
+test('メニューが開いているときに一覧を押すと、移らずに閉じる', async ($, on) => {
+  const opened = recordOpened(on)
+  await start($, on, () => answer(JSON.stringify([session('a'), session('b')])))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  await click(ui, 'b')
+  expect(await menuTexts(ui)).toEqual([])
+  expect(opened).toEqual([])
+
+  await click(ui, 'b')
+  await ui.unmount()
+  expect(opened).toEqual([openCommand('b')])
+})
+
+test('押したまま別の行へ動かすと、移りもメニューも起こさない', async ($, on) => {
+  const opened = recordOpened(on)
+  await start($, on, () => answer(JSON.stringify([session('a'), session('b')])))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const [from, to] = [await rowPoint(ui, 'a'), await rowPoint(ui, 'b')]
+  await ui.pointer({ ...from, type: 'down', button: 'left' })
+  await ui.pointer({ ...to, type: 'move', button: 'left' })
+  await ui.advance(LONG_PRESS_MS)
+  expect(await menuTexts(ui)).toEqual([])
+
+  await ui.pointer({ ...to, type: 'up', button: 'left' })
+  await ui.unmount()
+  expect(opened).toEqual([])
+})
+
+test('見出しを押しても、何も起こさない', async ($, on) => {
+  const opened = recordOpened(on)
+  await start($, on, () => answer(JSON.stringify([session('a')])))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const point = await pointAt(ui, 'heading-Idle')
+  await ui.pointer({ ...point, type: 'down', button: 'left' })
+  await ui.pointer({ ...point, type: 'up', button: 'left' })
+  await ui.pointer({ ...point, type: 'down', button: 'right' })
+  expect(await menuTexts(ui)).toEqual([])
+  await ui.unmount()
+
+  expect(opened).toEqual([])
+})
+
+test('メニューで選んだ操作をアプリに頼み、一覧を取り直してメニューを閉じる', async ($, on) => {
+  const cases = [
+    ['idle', 'pin', 'ccd_sidebar set_pinned {"session_id":"a","pinned":true}'],
+    ['idle', 'markUnread', 'ccd_sidebar set_unread {"session_id":"a","unread":true}'],
+    ['unread', 'markRead', 'ccd_sidebar set_unread {"session_id":"a","unread":false}'],
+    ['failed', 'complete', 'ccd_sidebar mark_completed {"session_id":"a"}'],
+    ['idle', 'archive', 'ccd_session_mgmt archive_session {"session_id":"a"}'],
+  ] as const
+  let fields: Record<string, unknown> = {}
+  const { calls, clock } = await start($, on, () =>
+    answer(JSON.stringify([session('a', fields)])),
+  )
+
+  for (const [state, action, expected] of cases) {
+    fields = { state }
+    await clock.advance(REFRESH_MS)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await longPress(ui, 'a')
+    calls.length = 0
+    await ui.press({ key: action, ...LIST })
+    expect(calls[0]).toBe(expected)
+    expect(calls[1]).toContain('list_sessions')
+    expect(await menuTexts(ui)).toEqual([])
+    await ui.unmount()
+  }
+
+  fields = { pinned: true }
+  await clock.advance(REFRESH_MS)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  await ui.press({ key: 'unpin', ...LIST })
+  await ui.unmount()
+  expect(calls).toContain(
+    'ccd_sidebar set_pinned {"session_id":"a","pinned":false}',
+  )
+})
+
+test('アプリが操作を断ったら、その理由を知らせる', async ($, on) => {
+  const refused = 'Session a was not archived: it is still working'
+  on('mcp.call', { tool: 'archive_session' }, () => answer(refused, true))
+  const { toasts } = await start($, on, () =>
+    answer(JSON.stringify([session('a', { state: 'working' })])),
+  )
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  await ui.press({ key: 'archive', ...LIST })
+  await ui.unmount()
+
+  expect(toasts).toEqual([`「a」の Archive ができなかった: ${refused}`])
+})
+
+test('メニューにない操作と、一覧にないセッションの操作は無視する', async ($, on) => {
+  const { calls } = await start($, on, () =>
+    answer(JSON.stringify([session('a')])),
+  )
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  calls.length = 0
+  for (const data of [
+    { action: 'delete', id: 'a' },
+    { action: 'unpin', id: 'a' },
+    { action: 'archive', id: 'unknown' },
+  ]) {
+    await ui.post(data, LIST)
+  }
+  await ui.unmount()
+
+  expect(calls).toEqual([])
+})
+
+const project = (id: string, fields: Record<string, unknown> = {}) => ({
+  id,
+  name: id,
+  archived_at: null,
+  ...fields,
+})
+
+type ProjectsAnswer = { status: number; text: string }
+
+const projectsAnswer = (...projects: unknown[]): ProjectsAnswer => ({
+  status: 200,
+  text: JSON.stringify({ data: projects }),
+})
+
+const SIGNED_IN = { authorization: { handle: 'h', kind: 'bearer' } } as const
+
+/** サーバーの代わりに Project の一覧を返す。送った依頼を記録して返す。 */
+const serveProjects = (on: On, list: () => ProjectsAnswer) => {
+  const requests: { url: string; auth: string | undefined }[] = []
+  on('http.fetch', (_, e) => {
+    requests.push({ url: e.url, auth: e.init?.auth })
+    const { status, text } = list()
+
+    return { value: { status, ok: status === 200, headers: {}, text } }
+  })
+
+  return requests
+}
+
+/** Project を取得できない理由の表示を返す。 */
+const projectsNotice = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const notice = await ui.find({ type: 'Text', text: /Project を取得できない/ })
+  await ui.unmount()
+
+  return notice?.text
+}
+
+test('Project を一番上に出し、押すとその画面を開く', async ($, on) => {
+  const opened = recordOpened(on)
+  const requests = serveProjects(on, () =>
+    projectsAnswer(project('chan_abc123', { name: '週次 レポート' })),
+  )
+  await start(
+    $,
+    on,
+    () =>
+      answer(JSON.stringify([session('a'), session('b', { pinned: true })])),
+    SIGNED_IN,
+  )
+
+  expect(requests).toEqual([
+    {
+      url: 'https://api.anthropic.com/v1/code/channels?scope=joined&limit=200',
+      auth: 'h',
+    },
+  ])
   expect(await listTexts($)).toEqual([
     'Projects',
     '週次 レポート',
@@ -433,47 +715,89 @@ test('登録した Project を一番上に出し、押すとその画面を開�
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await iconAlt(ui, 'chan_abc123', LIST)).toBe('Project')
-  await ui.press({ key: 'chan_abc123' })
+  await click(ui, 'chan_abc123')
   await ui.unmount()
 
   expect(opened).toEqual([openCommand('project/chan_abc123')])
 })
 
-test('アプリのリンクでも登録でき、同じ Project は名前だけを変える', async ($, on) => {
-  await start($, on)
-  await runCommand($, `add ${PROJECT_URL} 前の名前`)
-  await runCommand($, 'add claude://claude.ai/epitaxy/project/chan_def456 別')
-  await runCommand($, `add ${PROJECT_URL} 新しい名前`)
+test('アーカイブした Project と、id の形が違うものは並べない', async ($, on) => {
+  serveProjects(on, () =>
+    projectsAnswer(
+      project('chan_archived', { archived_at: '2026-12-01T00:00:00Z' }),
+      project('../settings'),
+      null,
+      project('chan_unnamed', { name: null }),
+    ),
+  )
+  await start($, on, undefined, SIGNED_IN)
 
-  expect(await listTexts($)).toEqual(['Projects', '新しい名前', '別'])
+  expect(await listTexts($)).toEqual(['Projects', 'Untitled project'])
 })
 
-test('名前を指定して登録を消す', async ($, on) => {
-  await start($, on, () => answer(JSON.stringify([session('a')])))
-  await runCommand($, `add ${PROJECT_URL} 週次`)
+test('増えた Project は、1分ごとの取得で出る', async ($, on) => {
+  let projects = [project('chan_a')]
+  const requests = serveProjects(on, () => projectsAnswer(...projects))
+  const { clock } = await start($, on, undefined, SIGNED_IN)
+  projects = [project('chan_a'), project('chan_b')]
 
-  const missing = await runCommand($, 'remove 月次')
-  expect(missing.text).toBe('「月次」という名前の Project は登録されていない。')
-  expect(await listTexts($)).toEqual(['Projects', '週次', 'Idle', 'a'])
+  await clock.advance(PROJECTS_REFRESH_MS - 1)
+  expect(requests.length).toBe(1)
+  expect(await rowIds($)).toEqual(['chan_a'])
 
-  await runCommand($, 'remove 週次')
-  expect(await listTexts($)).toEqual(['Idle', 'a'])
+  await clock.advance(1)
+  expect(await rowIds($)).toEqual(['chan_a', 'chan_b'])
 })
 
-test('Project のリンクでない、または名前がない登録は、使い方を返して何も変えない', async ($, on) => {
-  await start($, on, () => answer(JSON.stringify([session('a')])))
+test('Project を取得できないときは、前の一覧を残して理由を出し、戻れば消す', async ($, on) => {
+  const working = projectsAnswer(project('chan_a'))
+  let served = working
+  serveProjects(on, () => served)
+  const { clock } = await start(
+    $,
+    on,
+    () => answer(JSON.stringify([session('a')])),
+    SIGNED_IN,
+  )
+  expect(await projectsNotice($)).toBeUndefined()
 
-  for (const args of [
-    `add ${PROJECT_URL}`,
-    'add https://example.com/code/project/chan_abc123 名前',
-    'add https://claude.ai/code/session_abc123 名前',
-    'remove',
-    'list',
-  ]) {
-    const { text } = await runCommand($, args)
-    expect(text).toContain('使い方')
+  for (const [failed, reason] of [
+    [{ status: 503, text: '' }, 'HTTP 503'],
+    [{ status: 200, text: '{}' }, 'Project の一覧の形式が想定と違う'],
+  ] as const) {
+    served = failed
+    await clock.advance(PROJECTS_REFRESH_MS)
+    expect(await projectsNotice($)).toBe(`Project を取得できない: ${reason}`)
+    expect(await rowIds($)).toEqual(['chan_a', 'a'])
   }
+
+  served = working
+  await clock.advance(PROJECTS_REFRESH_MS)
+  expect(await projectsNotice($)).toBeUndefined()
+})
+
+test('ログイン情報を使えなければ、通信せずにセッションと理由を出す', async ($, on) => {
+  const requests = serveProjects(on, () => projectsAnswer(project('chan_a')))
+  await start($, on, () => answer(JSON.stringify([session('a')])))
+
+  expect(requests).toEqual([])
   expect(await listTexts($)).toEqual(['Idle', 'a'])
+  expect(await projectsNotice($)).toBe(
+    'Project を取得できない: ログイン情報を使えない',
+  )
+})
+
+test('Project の行を長押ししても、メニューを出さず、移りもしない', async ($, on) => {
+  const opened = recordOpened(on)
+  serveProjects(on, () => projectsAnswer(project('chan_a')))
+  await start($, on, undefined, SIGNED_IN)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'chan_a')
+  expect(await menuTexts(ui)).toEqual([])
+  await ui.unmount()
+
+  expect(opened).toEqual([])
 })
 
 test('一覧を取得できないときは理由を出す', async ($, on) => {
@@ -511,7 +835,9 @@ test('デスクトップアプリでは、始まったときにパネルを開�
 })
 
 test('ターミナルだけのセッションでは、パネルを開かない', async ($, on) => {
-  const { opened } = await start($, on, undefined, ['terminal'])
+  const { opened } = await start($, on, undefined, {
+    surfaces: ['terminal'],
+  })
 
   expect(opened).toEqual([])
 })
@@ -525,9 +851,8 @@ test('すでに開いていれば、画面がつながり直しても開き直�
 })
 
 test('画面が狭くて表示されないときは、開くコマンドを知らせる', async ($, on) => {
-  const { toasts } = await start($, on, undefined, ['desktop'], {
-    isPlaced: false,
-    reason: 'narrow',
+  const { toasts } = await start($, on, undefined, {
+    placed: { isPlaced: false, reason: 'narrow' },
   })
 
   expect(toasts).toEqual(['/session-tabs でセッションのパネルを開ける'])
@@ -548,7 +873,12 @@ test('利用者が閉じた記録があれば、コマンドで開くまで開�
   const { opened } = await start($, on)
   expect(opened).toEqual([])
 
-  await runCommand($, '')
+  await $.command.run({
+    command: 'session-tabs',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 120 },
+  })
   expect(opened).toEqual(['session-tabs'])
   expect(isRecorded).toBe(false)
 })
