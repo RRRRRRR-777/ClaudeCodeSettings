@@ -1,13 +1,13 @@
 import type { ClientModule } from 'claude-code'
 
-import type { SessionSection, SessionTab, TabAction } from '../types'
-import { linesOf, tabAt } from './layout'
+import type { SessionSection } from '../types'
+import { lineAt, lineKey, linesOf } from './layout'
 import { sessionList } from './session-list'
 
 /** 長押しとみなす時間。アプリのほかの長押しと同じにする。 */
 const LONG_PRESS_MS = 500
 
-type Press = { tabId: string | undefined; stopTimer: () => void }
+type Press = { key: string | undefined; stopTimer: () => void }
 
 type ListState = {
   selectedId: string | null
@@ -24,7 +24,7 @@ const newState = (): ListState => ({
 
 /**
  * 押すと移り、長押しか右クリックでメニューを開く一覧。
- * `Button` の上で押した位置は `Client` に届かないため、行は `Button` にせず、位置から求める。
+ * `Button` の上で押した位置は `Client` に届かないため、行もメニューの項目も `Button` にせず、位置から求める。
  */
 const InteractiveList: ClientModule<
   { sections: SessionSection[] },
@@ -57,7 +57,9 @@ const InteractiveList: ClientModule<
   }
 
   surface.onPointer(event => {
-    const tab = tabAt(lines, event.fine?.y ?? event.y + 0.5)
+    const line = lineAt(lines, event.fine?.y ?? event.y + 0.5)
+    const key = line && lineKey(line)
+    const tab = line?.kind === 'row' ? line.tab : undefined
 
     if (event.type === 'down') {
       endPress()
@@ -66,15 +68,18 @@ const InteractiveList: ClientModule<
       if (event.button === 'right' || event.ctrl === true) {
         openMenu(tab?.id)
       } else if (event.button === 'left') {
-        const tabId = tab?.id
-        const stopTimer = surface.every(LONG_PRESS_MS, () => openMenu(tabId))
-        gesture.press = { tabId, stopTimer }
+        // メニューの項目は、ゆっくり押しても選べるようにする。
+        const stopTimer =
+          line?.kind === 'action'
+            ? () => {}
+            : surface.every(LONG_PRESS_MS, () => openMenu(tab?.id))
+        gesture.press = { key, stopTimer }
       }
 
       return
     }
 
-    if (event.type === 'move' && gesture.press?.tabId !== tab?.id) {
+    if (event.type === 'move' && gesture.press?.key !== key) {
       endPress()
 
       return
@@ -92,7 +97,15 @@ const InteractiveList: ClientModule<
 
     if (isMenuOpen) {
       change({ menuId: null })
-    } else if (tab !== undefined && press.tabId === tab.id) {
+    }
+
+    if (press.key !== key) {
+      return
+    }
+
+    if (line?.kind === 'action') {
+      surface.post({ action: line.action, id: line.tab.id })
+    } else if (!isMenuOpen && tab !== undefined) {
       surface.post({ open: tab.id })
     }
   })
@@ -120,16 +133,10 @@ const InteractiveList: ClientModule<
     }
   })
 
-  const choose = (tab: SessionTab, action: TabAction) => {
-    change({ menuId: null })
-    surface.post({ action, id: tab.id })
-  }
-
   return sessionList({
     elements: surface.elements,
     lines,
     selectedId: drawn.selectedId,
-    onAction: choose,
   })
 }
 

@@ -43,11 +43,22 @@ export const linesOf = (
     ]),
   ])
 
-/** 上端からの距離(文字の行数)にあるセッションを返す。見出し、メニュー、余白なら undefined。 */
-export const tabAt = (
-  lines: readonly Line[],
-  y: number,
-): SessionTab | undefined => {
+/** 一覧の中で行を見分ける名前。描画と、押した行と離した行が同じかの判定の両方で使う。 */
+export const lineKey = (line: Line) => {
+  switch (line.kind) {
+    case 'heading':
+      return `heading-${line.title}`
+    case 'row':
+      return `row-${line.tab.id}`
+    case 'action':
+      return `action-${line.action}`
+    case 'note':
+      return `note-${line.tab.id}`
+  }
+}
+
+/** 上端からの距離(文字の行数)にある行を返す。一覧の外なら undefined。 */
+export const lineAt = (lines: readonly Line[], y: number): Line | undefined => {
   let bottom = 0
   const line = lines.find(({ height }) => {
     bottom += height
@@ -55,5 +66,5 @@ export const tabAt = (
     return y < bottom
   })
 
-  return y >= 0 && line?.kind === 'row' ? line.tab : undefined
+  return y >= 0 ? line : undefined
 }

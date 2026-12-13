@@ -68,6 +68,7 @@ claude plugin install session-tabs --marketplace RRRRRRR-777/ClaudeCodeSettings
 - ターミナル、VS Code、スマートフォンでは一覧を表示しない
 
 ## 制限
+- 見出しをクリックしても、↑↓ で行を選べないことがある。原因は調査中
 - ↑↓ を使える間は、アプリのほかのショートカットが反映されないことがある。Esc を押すと戻る
 - Project の中のチャットは並べない。Project の行には、入力待ちや未読などの状態とメニューを表示しない
 - Project の画面ではパネルを使えない。Project のチャットはクラウドで動き、Mac のアプリのセッション一覧を読めないため

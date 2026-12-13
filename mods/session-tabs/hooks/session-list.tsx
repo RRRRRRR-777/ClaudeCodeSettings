@@ -1,7 +1,8 @@
 import type { ClientElements, RenderElement } from 'claude-code'
 
-import type { SessionTab, TabAction } from '../types'
+import type { SessionTab } from '../types'
 import { iconOf } from './icons'
+import { lineKey } from './layout'
 import type { Line } from './layout'
 import { ACTION_LABELS } from './menu'
 
@@ -18,7 +19,6 @@ type SessionListProps = {
   selectedId?: string | null
   /** 渡すと、行を `Button` にする。渡さないと、行は押した位置を受け取る側が扱う。 */
   onOpen?: (tab: SessionTab) => Promise<void> | void
-  onAction?: (tab: SessionTab, action: TabAction) => void
 }
 
 /**
@@ -31,16 +31,15 @@ export const sessionList = ({
   lines,
   selectedId = null,
   onOpen,
-  onAction,
 }: SessionListProps) => {
-  const row = (tab: SessionTab, height: number) => {
+  const row = (key: string, tab: SessionTab, height: number) => {
     const icon: RenderElement = { type: 'Svg', props: iconOf(tab.state) }
     const isSelected = tab.id === selectedId
     const title = <Text wrap="truncate-end">{tab.title}</Text>
 
     return (
       <Box
-        key={`row-${tab.id}`}
+        key={key}
         height={height}
         flexShrink={0}
         flexDirection="row"
@@ -66,14 +65,16 @@ export const sessionList = ({
   }
 
   const lineOf = (line: Line) => {
+    const key = lineKey(line)
+
     if (line.kind === 'row') {
-      return row(line.tab, line.height)
+      return row(key, line.tab, line.height)
     }
 
     if (line.kind === 'heading') {
       return (
         <Box
-          key={`heading-${line.title}`}
+          key={key}
           height={line.height}
           flexShrink={0}
           flexDirection="column"
@@ -87,40 +88,23 @@ export const sessionList = ({
       )
     }
 
-    if (line.kind === 'note') {
-      return (
-        <Box
-          key={`note-${line.tab.id}`}
-          height={line.height}
-          flexShrink={0}
-          flexDirection="column"
-          justifyContent="center"
-          paddingLeft={MENU_INDENT}
-        >
-          <Box paddingX="xs">
-            <Text dimColor>{line.text}</Text>
-          </Box>
-        </Box>
-      )
-    }
+    const isNote = line.kind === 'note'
 
-    const { tab, action, height } = line
-
-    // 文字だけの `Button` は画面側で中央にそろうため、`Box` に入れて左にそろえる。
     return (
       <Box
-        key={`action-${action}`}
-        height={height}
+        key={key}
+        height={line.height}
         flexShrink={0}
         flexDirection="column"
         justifyContent="center"
         paddingLeft={MENU_INDENT}
+        {...(isNote ? {} : { hover: { backgroundColor: HOVER_BACKGROUND } })}
       >
-        <Button key={action} plain onPress={() => onAction?.(tab, action)}>
-          <Box paddingX="xs">
-            <Text>{ACTION_LABELS[action]}</Text>
-          </Box>
-        </Button>
+        <Box paddingX="xs">
+          <Text dimColor={isNote}>
+            {isNote ? line.text : ACTION_LABELS[line.action]}
+          </Text>
+        </Box>
       </Box>
     )
   }
