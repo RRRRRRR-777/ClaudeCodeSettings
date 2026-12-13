@@ -13,6 +13,8 @@ export type SessionTab = {
   state: string
   link: string
   menu: TabAction[]
+  /** メニューの最後に、押せない文字で出す案内。 */
+  menuNote: string | null
 }
 
 export type SessionSection = { title: string; tabs: SessionTab[] }

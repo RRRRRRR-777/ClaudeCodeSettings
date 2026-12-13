@@ -45,13 +45,16 @@ const start = async (
     surfaces = ['desktop'],
     placed = { isPlaced: true },
     authorization = null,
+    stored = {},
   }: {
     surfaces?: readonly RenderSurface[]
     placed?: UiOpenResult
     authorization?: SessionAuthorization
+    stored?: Readonly<Record<string, unknown>>
   } = {},
 ) => {
   const clock = mock.clock(on)
+  mock.store(on, stored)
   const opened: string[] = []
   const toasts: string[] = []
   const calls: string[] = []
@@ -479,7 +482,7 @@ test('長押しすると、サイドバーと同じメニューを出し、離�
     unread: ['Pin', 'Mark as read', 'Archive'],
     needs_input: ['Pin', 'Mark as completed', 'Archive'],
     failed: ['Pin', 'Mark as completed', 'Archive'],
-    working: ['Pin', 'Archive'],
+    working: ['Pin'],
   }
   await start($, on, () =>
     answer(
@@ -493,7 +496,7 @@ test('長押しすると、サイドバーと同じメニューを出し、離�
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const [id, labels] of Object.entries({
     ...menus,
-    pinned: ['Unpin', 'Mark as unread', 'Archive'],
+    pinned: ['Unpin', 'Mark as unread'],
   })) {
     await longPress(ui, id)
     expect(await menuTexts(ui)).toEqual(labels)
@@ -576,6 +579,203 @@ test('見出しを押しても、何も起こさない', async ($, on) => {
   expect(opened).toEqual([])
 })
 
+/** メニューの最後の案内を返す。 */
+const menuNote = async (ui: PaneUi) =>
+  (await ui.find({ type: 'Text', text: /^Archive は/, ...LIST }))
+    ?.text
+
+test('実行中と固定中のセッションでは、Archive の代わりに案内を出す', async ($, on) => {
+  await start($, on, () =>
+    answer(
+      JSON.stringify([
+        session('working', { state: 'working' }),
+        session('pinned', { pinned: true }),
+        session('idle'),
+      ]),
+    ),
+  )
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const [id, note] of [
+    ['working', 'Archive は実行が終わってから'],
+    ['pinned', 'Archive は Unpin してから'],
+    ['idle', undefined],
+  ] as const) {
+    await longPress(ui, id)
+    expect(await menuNote(ui)).toBe(note)
+  }
+  await ui.unmount()
+})
+
+const USED_AT = '2026-01-01T00:00:00.000Z'
+
+/** ほかの端末から始めて動いているセッション「a」のある MOD を開始する。 */
+const startWithRemote = async (
+  $: Engine,
+  on: On,
+  stored: Readonly<Record<string, unknown>> = {},
+) => {
+  const fields: Record<string, unknown> = { live: true, lastActivityAt: USED_AT }
+  const detail: { text: string; isError: boolean } = {
+    text: JSON.stringify({ lastActivityAt: USED_AT }),
+    isError: false,
+  }
+  const listed = [session('a', fields), session('b')]
+  const archived: unknown[] = []
+  on('mcp.call', { tool: 'get_session' }, () =>
+    answer(detail.text, detail.isError),
+  )
+  on('mcp.call', { tool: 'archive_session' }, (_, e) => {
+    if (fields.live === true) {
+      return answer('it still has live work (a Remote Control client)', true)
+    }
+
+    archived.push(e.args)
+
+    return answer('')
+  })
+  const started = await start(
+    $,
+    on,
+    () =>
+      answer(
+        JSON.stringify(
+          listed.map(item =>
+            item.sessionId === 'a' ? { ...item, ...fields } : item,
+          ),
+        ),
+      ),
+    { stored },
+  )
+
+  return { ...started, fields, detail, listed, archived }
+}
+
+const chooseForA = async ($: Engine, action: string) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  await ui.press({ key: action, ...LIST })
+  await ui.unmount()
+}
+
+const menuOfA = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await longPress(ui, 'a')
+  const menu = [...(await menuTexts(ui)), await menuNote(ui)]
+  await ui.unmount()
+
+  return menu
+}
+
+test('つながっていて断られたら、すぐ一覧から外し、接続が切れたときに一度だけアーカイブする', async ($, on) => {
+  const { clock, fields, archived, toasts } = await startWithRemote($, on)
+
+  await chooseForA($, 'archive')
+  expect(await rowIds($)).toEqual(['b'])
+  await clock.advance(REFRESH_MS)
+  expect(archived).toEqual([])
+
+  fields.live = false
+  await clock.advance(REFRESH_MS)
+  await clock.advance(REFRESH_MS)
+  expect(archived).toEqual([{ session_id: 'a' }])
+  expect(toasts).toEqual([
+    '「a」をパネルから外した。ほかの端末との接続が切れたらアーカイブする',
+    '「a」の接続が切れたので、アーカイブした',
+  ])
+})
+
+test('予約のあとに使われたら、アーカイブせずに一覧へ戻す', async ($, on) => {
+  const { clock, fields, archived, toasts } = await startWithRemote($, on)
+
+  await chooseForA($, 'archive')
+  fields.live = false
+  fields.lastActivityAt = '2026-01-02T00:00:00.000Z'
+  await clock.advance(REFRESH_MS)
+  await clock.advance(REFRESH_MS)
+
+  expect(archived).toEqual([])
+  expect(toasts.at(-1)).toBe(
+    '「a」は使われたので、アーカイブの予約を取り消した',
+  )
+  expect(await rowIds($)).toEqual(['a', 'b'])
+})
+
+test('ほかのセッションで残した予約も、接続が切れていれば実行する', async ($, on) => {
+  const { clock, fields, archived } = await startWithRemote($, on, {
+    'archive:a': USED_AT,
+  })
+  expect(archived).toEqual([])
+
+  fields.live = false
+  await clock.advance(REFRESH_MS)
+
+  expect(archived).toEqual([{ session_id: 'a' }])
+})
+
+test('予約の実行を断られたら、理由を知らせて予約を消す', async ($, on) => {
+  on('mcp.call', { tool: 'archive_session' }, () =>
+    answer('it still has live work (a background task)', true),
+  )
+  const { clock, toasts } = await start(
+    $,
+    on,
+    () => answer(JSON.stringify([session('a', { lastActivityAt: USED_AT })])),
+    { stored: { 'archive:a': USED_AT } },
+  )
+
+  expect(toasts).toEqual([
+    '「a」は、ほかの端末とつながっているか、作業が残っているため、ここではアーカイブできない。サイドバーのメニューからアーカイブできる。',
+  ])
+  await clock.advance(REFRESH_MS)
+  expect(await menuOfA($)).toContain('Archive')
+  expect(toasts.length).toBe(1)
+})
+
+test('一覧にない予約は、アーカイブ済みか見つからないときだけ消す', async ($, on) => {
+  const { clock, detail, listed } = await startWithRemote($, on, {
+    'archive:a': USED_AT,
+  })
+  const [a] = listed.splice(0, 1)
+  const isKept = async () => {
+    await clock.advance(REFRESH_MS)
+    listed.unshift(a!)
+    await clock.advance(REFRESH_MS)
+    const rows = await rowIds($)
+    listed.shift()
+    await clock.advance(REFRESH_MS)
+
+    return !rows.includes('a')
+  }
+
+  expect(await isKept()).toBe(true)
+  detail.text = 'temporarily unavailable'
+  detail.isError = true
+  expect(await isKept()).toBe(true)
+  detail.text = 'Session a not found.'
+  expect(await isKept()).toBe(false)
+
+  detail.text = JSON.stringify({ lastActivityAt: USED_AT })
+  detail.isError = false
+  listed.unshift(a!)
+  await clock.advance(REFRESH_MS)
+  await chooseForA($, 'archive')
+  listed.shift()
+  detail.text = JSON.stringify({ isArchived: true })
+  expect(await isKept()).toBe(false)
+})
+
+test('予約に失敗したら、理由を知らせて予約しない', async ($, on) => {
+  const { detail, toasts } = await startWithRemote($, on)
+  detail.text = 'unavailable'
+  detail.isError = true
+
+  await chooseForA($, 'archive')
+
+  expect(toasts).toEqual(['「a」を予約できなかった: unavailable'])
+  expect(await menuOfA($)).toContain('Archive')
+})
+
 test('メニューで選んだ操作をアプリに頼み、一覧を取り直してメニューを閉じる', async ($, on) => {
   const cases = [
     ['idle', 'pin', 'ccd_sidebar set_pinned {"session_id":"a","pinned":true}'],
@@ -613,19 +813,56 @@ test('メニューで選んだ操作をアプリに頼み、一覧を取り直�
   )
 })
 
-test('アプリが操作を断ったら、その理由を知らせる', async ($, on) => {
-  const refused = 'Session a was not archived: it is still working'
-  on('mcp.call', { tool: 'archive_session' }, () => answer(refused, true))
+test('アプリがアーカイブを断ったら、理由とサイドバーでできることを知らせる', async ($, on) => {
+  const reasons = {
+    'it is still working (a turn in progress)': '実行中の',
+    'the app is keeping it for the user (pinned or in use)':
+      '固定しているか、画面で開いている',
+    'a command is still running in its Terminal':
+      'ターミナルでコマンドを実行している',
+  }
+  let refused = ''
+  on('mcp.call', { tool: 'archive_session' }, () =>
+    answer(`Session a was not archived: ${refused}. Ask the user.`, true),
+  )
   const { toasts } = await start($, on, () =>
-    answer(JSON.stringify([session('a', { state: 'working' })])),
+    answer(JSON.stringify([session('a')])),
   )
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await longPress(ui, 'a')
-  await ui.press({ key: 'archive', ...LIST })
-  await ui.unmount()
+  for (const [text, reason] of Object.entries(reasons)) {
+    refused = text
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await longPress(ui, 'a')
+    await ui.press({ key: 'archive', ...LIST })
+    await ui.unmount()
 
-  expect(toasts).toEqual([`「a」の Archive ができなかった: ${refused}`])
+    expect(toasts.at(-1)).toBe(
+      `「a」は、${reason}ため、ここではアーカイブできない。サイドバーのメニューからアーカイブできる。`,
+    )
+  }
+})
+
+test('知らない理由とアーカイブ以外の失敗は、アプリの文のまま知らせる', async ($, on) => {
+  const refused = 'Session a no longer exists.'
+  on('mcp.call', { tool: 'archive_session' }, () => answer(refused, true))
+  on('mcp.call', { tool: 'set_pinned' }, () =>
+    answer('it is still working', true),
+  )
+  const { toasts } = await start($, on, () =>
+    answer(JSON.stringify([session('a')])),
+  )
+
+  for (const action of ['archive', 'pin']) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await longPress(ui, 'a')
+    await ui.press({ key: action, ...LIST })
+    await ui.unmount()
+  }
+
+  expect(toasts).toEqual([
+    `「a」の Archive ができなかった: ${refused}`,
+    '「a」の Pin ができなかった: it is still working',
+  ])
 })
 
 test('メニューにない操作と、一覧にないセッションの操作は無視する', async ($, on) => {

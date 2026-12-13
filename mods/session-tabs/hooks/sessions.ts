@@ -4,7 +4,7 @@ import { sessionMenu } from './menu'
 const MAX_TABS = 20
 const APP_LINK = /^claude:\/\/claude\.ai\/[\w/-]+$/
 
-type ListedSession = {
+export type ListedSession = {
   sessionId: string
   title: string
   link: string
@@ -12,6 +12,10 @@ type ListedSession = {
   prState?: string
   pinned?: boolean
   sideChat?: boolean
+  /** アプリがこのセッションのプロセスを動かしている。 */
+  live?: boolean
+  /** 最後に使われた時刻。開いただけや、プロセスが終わっただけでは変わらない。 */
+  lastActivityAt?: string
 }
 
 /** サイドバーを状態別に分けたときの見出しと、その並び順。 */
@@ -68,24 +72,43 @@ const toTab = ({
   title,
   state,
   link,
-  menu: sessionMenu(state, pinned),
+  ...sessionMenu({ state, pinned }),
 })
 
-/**
- * アプリのセッション一覧(JSON文字列、新しい順)を、サイドバーと同じ見出しに分ける。
- * 件数の上限で減らすのは Idle だけにして、固定や入力待ちが隠れないようにする。
- * サイドチャットは親のセッションの中で開くものなので除く。
- */
-export const groupSessions = (listJson: string): SessionSection[] => {
+/** アプリのセッション一覧(JSON文字列)を読む。サイドチャットは親のセッションの中で開くものなので除く。 */
+export const toSessions = (listJson: string): ListedSession[] => {
   const listed: unknown = JSON.parse(listJson)
 
   if (!Array.isArray(listed)) {
     throw new Error('セッション一覧の形式が想定と違う')
   }
 
-  const sessions = listed
+  return listed
     .filter(isListedSession)
     .filter(session => session.sideChat !== true)
+}
+
+type SessionDetail = {
+  isArchived?: boolean
+  lastActivityAt?: string
+}
+
+/** アプリのセッションの詳細(JSON文字列)を読む。 */
+export const toSessionDetail = (sessionJson: string): SessionDetail =>
+  JSON.parse(sessionJson) ?? {}
+
+/**
+ * セッションを、並び順を保ってサイドバーと同じ見出しに分ける。
+ * アーカイブの接続待ちのものは、アーカイブしたものと同じく並べない。
+ * 件数の上限で減らすのは Idle だけにして、固定や入力待ちが隠れないようにする。
+ */
+export const groupSessions = (
+  listed: readonly ListedSession[],
+  reservedIds: readonly string[],
+): SessionSection[] => {
+  const sessions = listed.filter(
+    ({ sessionId }) => !reservedIds.includes(sessionId),
+  )
   const isIdle = (session: ListedSession) => sectionOf(session) === 'Idle'
   const idleRoom = Math.max(
     0,

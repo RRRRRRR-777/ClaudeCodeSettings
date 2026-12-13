@@ -43,6 +43,7 @@ export const projectSections = (
             state: 'project',
             link: `claude://claude.ai/epitaxy/project/${id}`,
             menu: [],
+            menuNote: null,
           })),
         },
       ]
