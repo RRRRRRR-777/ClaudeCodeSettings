@@ -1,6 +1,7 @@
 import type { SessionSection, SessionTab } from '../types'
+import { sessionMenu } from './menu'
 
-const MAX_TABS = 10
+const MAX_TABS = 20
 const APP_LINK = /^claude:\/\/claude\.ai\/[\w/-]+$/
 
 type ListedSession = {
@@ -56,11 +57,18 @@ const sectionOf = ({
   return prState === 'OPEN' ? 'Ready for review' : 'Idle'
 }
 
-const toTab = (session: ListedSession): SessionTab => ({
-  id: session.sessionId,
-  title: session.title,
-  state: session.state ?? 'idle',
-  link: session.link,
+const toTab = ({
+  sessionId,
+  title,
+  link,
+  state = 'idle',
+  pinned = false,
+}: ListedSession): SessionTab => ({
+  id: sessionId,
+  title,
+  state,
+  link,
+  menu: sessionMenu(state, pinned),
 })
 
 /**
