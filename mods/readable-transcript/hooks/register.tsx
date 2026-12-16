@@ -11,12 +11,14 @@ const LOOK: ThemeSetArgs = {
   },
 }
 
-// 返信の中で、1行目が「閣下」のコードブロックは、自分の質問を引用した枠として扱う。
+// 返信の中で、自分の質問を引用したコードブロックを、青い枠として扱う。
+// 引用の形は2つある。「閣下」をコードブロックの直前の行に置く形と、コードブロックの1行目に置く形。
+// 前の形は rules/answer-format.md の書き方で、後の形はそれより前の書き方。
 // Desktop はコードブロックの色を変えられないため、その枠だけを自前の青い枠に描き替える。
 // 青は自分の吹き出しに描かれる色に合わせた値で、文字は白にする。
 const QUOTE_BG = '#306ed7'
 const QUOTE_TEXT = '#ffffff'
-const QUOTE = /^```[^\n]*\n(閣下\n[\s\S]*?)\n```[ \t]*$/gm
+const QUOTE = /^(?:閣下[ \t]*\n```[^\n]*\n([\s\S]*?)|```[^\n]*\n(閣下\n[\s\S]*?))\n```[ \t]*$/gm
 
 type Part = { kind: 'text' | 'quote'; text: string }
 
@@ -28,7 +30,7 @@ const splitQuotes = (text: string): Part[] => {
     const start = m.index ?? 0
     const before = text.slice(last, start).trim()
     if (before !== '') parts.push({ kind: 'text', text: before })
-    parts.push({ kind: 'quote', text: m[1] ?? '' })
+    parts.push({ kind: 'quote', text: m[1] !== undefined ? `閣下\n${m[1]}` : (m[2] ?? '') })
     last = start + m[0].length
   }
   const rest = text.slice(last).trim()
