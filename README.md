@@ -4,7 +4,7 @@
 - Claude Code が読むのは `~/.claude/rules/` の写しで、正はこのリポジトリの `rules/*.md`
   - 読み込ませない規則は `archive/` に置く。フックは `rules/` の直下の `.md` だけを写す
   - 必要なときだけ読む資料は `references/` に置く。写しは作らず、`rules/answer-format.md` から場所を指す
-  - 複数の PC で使うため、`rules/*.md` には PC ごとに変わるパスを書かない。場所はリポジトリ名からの相対パスで書くか、各 PC の `~/.claude/CLAUDE.md` に書く
+  - 複数の PC で使うため、`rules/*.md` には PC ごとに変わるパスを書かない。場所はリポジトリ名からの相対パスで書く。特定の PC にしかない資料は引用しない
   - フックは写しを消さない。rules から外した規則は、各 Mac の `~/.claude/rules/` から手で消す
 - main へ push すると、pre-push フック `bin/git-hooks/pre-push` が、push するコミットの `rules/*.md` を写しへ書く
   - 作業ツリーから読まないため、未コミットの変更とレビュー前の版は写しに入らない
