@@ -16,11 +16,13 @@
 - 書き方を守ると不自然な文になるときは、読みやすさを優先する
 - 質問、カード、レポートのように形式が決まっている出力では、その形式を守る。「文と構造」の番号付きの項目は1から3だけを使う。番号のない項目と、「内容」「単語の選び方」はそのまま使う
 - 簡潔化や圧縮の指示があっても、この書き方を保つ
-- 他者へ送る文章は、`~/RRRRRRR-777/chat_logs/` の `writing.md`、その表で選んだ `writing/` のファイル、`people/<相手>.md` を読んでから書く。これらがスキルやテンプレートと食い違うときは、これらを優先する
-  - 下書きの段階から、送る媒体と用件で `writing/` のファイルを選び、全文を読む。`writing.md` の共通ルールだけで済ませない。合うファイルが分からないときは、`writing.md` と `writing/` を検索する
-  - 共有文では `writing/chat.md` の「【共有】」「■」「共有文」を含む項目を探し、場面に合う見出しと情報の順番を使う。詳細へのリンクを添えるときは、開く前に必要な前提・結論・確認事項を本文に短くまとめる
-  - 書き方の指摘を受けたら、同じ場所の `README.md` の基準で保存し、保存先を1行で報告する
-- 設計書、提案書、報告書、チケット本文のように、あとから読み返される文章は、`~/RRRRRRR-777/Repositories/ClaudeCodeSettings/references/technical-writing-guidelines.md` を、「レビュー依頼」と「フィードバック技術」の章（1071行以降）を除いて読んでから書く
+- 他者へ送る文章は、ClaudeCodeSettings リポジトリの `references/writing-to-others.md` の「共通」と、書く文章に合う章を読んでから書く。これがスキルやテンプレートと食い違うときは、これを優先する
+  - ローカルにクローンがなければ、GitHub の https://github.com/RRRRRRR-777/ClaudeCodeSettings/blob/main/references/writing-to-others.md を読む
+  - 相手ごとの呼び方と敬語の度合いは、その相手との過去のやりとりを読んで合わせる
+  - 詳細へのリンクを添えるときは、開く前に必要な前提・結論・確認事項を本文に短くまとめる
+  - 書き方の指摘を受けたら、同じファイルの「追記のルール」に従って一般化して足し、保存先を1行で報告する
+- 設計書、提案書、報告書、チケット本文のように、あとから読み返される文章は、ClaudeCodeSettings リポジトリの `references/technical-writing-guidelines.md` を、「レビュー依頼」と「フィードバック技術」の章（1071行以降）を除いて読んでから書く
+  - ローカルにクローンがなければ、GitHub の https://github.com/RRRRRRR-777/ClaudeCodeSettings/blob/main/references/technical-writing-guidelines.md を読む
   - 食い違うときはこの文書を優先し、ガイドラインは、この文書に書かれていない観点を補うために使う
   - 対話の返信では読まない
 
